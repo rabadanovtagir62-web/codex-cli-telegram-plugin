@@ -9,6 +9,8 @@ export interface SafetyView {
   // Expands ~ and $HOME in cd and git -C targets; the home directory is never deleted.
   home?: string
   codexHome?: string
+  // Явное разрешение администратора: проверяется команда под sudo, остальные правила сохраняются.
+  allowSudo?: boolean
   // The checked-out branch of the repository at `dir`, or undefined outside a repository.
   branchOf: (dir: string) => string | undefined
   // Probes for the deletion rule. A missing probe or an undefined answer is the unsafe answer.
@@ -815,6 +817,36 @@ function pipedScriptReason(commands: SimpleCommand[]): string | undefined {
   return
 }
 
+// Разбираем только прямой запуск от root. Оболочки, новые окружения и вложенные wrappers непрозрачны.
+function unwrapSudo(command: SimpleCommand): SimpleCommand | string {
+  // xargs подставляет программу и аргументы после проверки: буквальная команда недостаточна.
+  if (viaXargs(command.argv)) return 'sudo через xargs нельзя проверить. Укажи программу и аргументы напрямую.'
+  const args = program(command.argv)
+  const start = command.argv.length - args.length
+  let i = 1
+  for (; i < args.length; i++) {
+    const arg = args[i] ?? ''
+    if (arg === '--') { i++; break }
+    if (!arg.startsWith('-')) break
+    if (arg === '-n' || arg === '--non-interactive') continue
+    let user: string | undefined
+    if (arg === '-u' || arg === '--user') user = args[++i]
+    else if (arg.startsWith('--user=')) user = arg.slice(7)
+    else if (arg.startsWith('-u')) user = arg.slice(2)
+    if (user !== 'root' && user !== '#0') return 'sudo: разрешены только -n, --non-interactive, -u root и --. Запусти команду напрямую от root, без изменения окружения.'
+  }
+  const inner = args.slice(i)
+  const name = basename(inner[0] ?? '')
+  if (!name || command.words.slice(start, start + i + 1).some(word => word.variable || word.glob)
+    || program(inner).length !== inner.length || ESCALATION.has(name) || SHELLS.has(name)) {
+    return 'sudo: укажи явную программу без вложенной оболочки, переменной или wrapper.'
+  }
+  // Git остаётся под обычным пользователем: sudo не должно обходить отдельный git-gate.
+  if (name === 'git' || name === 'gh' || name === 'git-filter-repo') return 'Git и GitHub запускай без sudo: так сохраняется проверка ветки и push.'
+  return { ...command, argv: [...command.argv.slice(0, start), ...inner],
+    words: [...command.words.slice(0, start), ...command.words.slice(start + i)] }
+}
+
 export function assess(line: string, view: SafetyView): Assessment {
   const plans: Plan[] = []
   const denied = (reason: string): Assessment => ({ deny: reason, plans: [] })
@@ -823,6 +855,15 @@ export function assess(line: string, view: SafetyView): Assessment {
   let sourcedSecret = false
   let gitEnvChanged = false
   const reading = readCommand(line, view.cwd, view.home ?? '', codexHomeOf(view))
+  if (view.allowSudo && !reading.unparsed) {
+    for (let i = 0; i < reading.commands.length; i++) {
+      const command = reading.commands[i]!
+      if (basename(program(command.argv)[0] ?? '') !== 'sudo') continue
+      const checked = unwrapSudo(command)
+      if (typeof checked === 'string') return denied(PREFIX + checked)
+      reading.commands[i] = checked
+    }
+  }
   const hits = ownerTargets(view)
   for (const command of reading.commands) {
     const reason = ownerCommandReason(command, line, view, hits)

@@ -71,6 +71,7 @@ export function safetyView(ctx: HookContext): SafetyView {
     cwd: cwdOf(ctx),
     home: ctx.home,
     codexHome: ctx.codexHome,
+    allowSudo: ctx.allowSudo === true && !ctx.safetyOnly,
     branchOf: dir => branchOf(ctx, dir),
     toplevelOf: dir => toplevelOf(ctx, dir),
     // Throws on an lstat error other than "no such file": the safety step then denies.

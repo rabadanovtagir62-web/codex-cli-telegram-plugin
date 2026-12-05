@@ -8,7 +8,7 @@ import { dispatch } from './dispatch.js'
 import { invokingHome } from './home.js'
 import { createGbrain, mcpUrlFromToml, tokenFromEnvFile } from './mcp.js'
 import { patchText } from './pre.js'
-import { ALLOW_TOKEN, CONTEXT_PREFIX, CONTEXT_SUFFIX, DENY_EXIT, hookScope, type Scope } from './scope.js'
+import { ALLOW_TOKEN, CONTEXT_PREFIX, CONTEXT_SUFFIX, DENY_EXIT, hookScope, MANAGED_DIR_ENV, sudoAllowed, type Scope } from './scope.js'
 import { knownSecrets, scrub } from './secrets.js'
 import { commandOf, SHELL_TOOLS } from './shell.js'
 import { record, type Gbrain, type HookContext, type HookEvent, type McpClient, type Runner } from './types.js'
@@ -115,6 +115,7 @@ export async function runHook(eventName: string | undefined, stdin: string,
   const gbrainKey = env.GBRAIN_BEARER ?? env.GBRAIN_API_KEY ?? tokenFromEnvFile(readText(expandHome(config.gbrain.envFile, home)) ?? '')
   const ctx: HookContext = {
     event, input, config, home, codexHome, stateDir, run, log,
+    allowSudo: sudoAllowed(env[MANAGED_DIR_ENV]),
     now: () => Date.now(),
     secrets: knownSecrets(env, [gbrainKey]),
     tmpDirs: [tmpdir(), ...(env.TMPDIR ? [env.TMPDIR] : [])],
