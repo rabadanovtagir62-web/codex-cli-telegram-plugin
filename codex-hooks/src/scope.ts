@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 
 export const MANAGED_DIR_ENV = 'CODEX_HOOKS_MANAGED_DIR'
 export const BRIDGE_UID_FILE = 'bridge-uid'
+export const SUDO_UID_FILE = 'sudo-uid'
 
 // The contract between the bundle and the managed launcher for a PreToolUse run. The launcher
 // starts the bundle with VERDICT_ARG after the event; the bundle then answers
@@ -74,8 +75,8 @@ function untrustedDir(path: string, trust: OwnerTrust): string | undefined {
 }
 
 // Reads and validates <managedDir>/bridge-uid. Never throws, never blocks on a FIFO or a device.
-export function readBridgeUid(managedDir: string, trust: OwnerTrust = rootOnly): BridgeUid {
-  const file = join(managedDir, BRIDGE_UID_FILE)
+function readManagedUid(managedDir: string, fileName: string, trust: OwnerTrust): BridgeUid {
+  const file = join(managedDir, fileName)
   for (const dir of [dirname(managedDir), managedDir]) {
     const why = untrustedDir(dir, trust)
     if (why) return { ok: false, why }
@@ -104,6 +105,20 @@ export function readBridgeUid(managedDir: string, trust: OwnerTrust = rootOnly):
   } finally {
     try { closeSync(fd) } catch { /* already closed */ }
   }
+}
+
+export function readBridgeUid(managedDir: string, trust: OwnerTrust = rootOnly): BridgeUid {
+  return readManagedUid(managedDir, BRIDGE_UID_FILE, trust)
+}
+
+// Только администратор разрешает sudo конкретному пользователю моста; окружение и switchboard прав не дают.
+export function sudoAllowed(managedDir: string | undefined, uid: number | undefined = process.getuid?.(),
+  trust: OwnerTrust = rootOnly): boolean {
+  if (!managedDir || uid === undefined || !validUid(uid)) return false
+  const bridge = readBridgeUid(managedDir, trust)
+  if (!bridge.ok || bridge.uid !== uid) return false
+  const permission = readManagedUid(managedDir, SUDO_UID_FILE, trust)
+  return permission.ok && permission.uid === uid
 }
 
 export function hookScope(env: Record<string, string | undefined>, uid: number | undefined = process.getuid?.(),
